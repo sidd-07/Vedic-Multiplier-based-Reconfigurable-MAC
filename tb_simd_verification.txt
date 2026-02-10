@@ -1,0 +1,143 @@
+`timescale 1ns / 1ps
+
+module tb_simd_verification;
+    // Inputs
+    reg clk;
+    reg rst;
+    reg [63:0] a;
+    reg [63:0] b;
+    reg [1:0] mode; // 00:64b, 01:32b, 10:16b
+
+    // Outputs
+    wire [127:0] mac_out;
+
+    // Instantiate UUT
+    top_smart_mac uut (
+        .clk(clk), 
+        .rst(rst), 
+        .a(a), 
+        .b(b), 
+        .mode(mode), 
+        .mac_out(mac_out)
+    );
+
+    always #5 clk = ~clk;
+
+    // Helper Wires for Unpacking
+    wire [63:0] res32_upper = mac_out[127:64];
+    wire [63:0] res32_lower = mac_out[63:0];
+
+    wire [31:0] res16_4 = mac_out[127:96]; // Top
+    wire [31:0] res16_3 = mac_out[95:64];
+    wire [31:0] res16_2 = mac_out[63:32];
+    wire [31:0] res16_1 = mac_out[31:0];   // Bottom
+
+    initial begin
+        clk = 0; rst = 1; a = 0; b = 0; mode = 2'b00;
+
+        // ============================================================
+        // TEST 1: 64-BIT MODE (Verify standard large numbers)
+        // ============================================================
+        #20; rst = 0;
+        $display("\n=== TEST 1: 64-BIT STRESS (Large Numbers) ===");
+        mode = 2'b00;
+
+        // Multiply two large 32-bit numbers to get a 64-bit result
+        // 4 billion * 4 billion = ~18 Quintillion
+        a = 64'hFFFFFFFF; 
+        b = 64'hFFFFFFFF;
+        #10;
+        
+        $display("Input: MAX_32 x MAX_32");
+        $display("Result (Hex): %h", mac_out);
+        // Result should be FFFFFFFE00000001
+        
+        if (mac_out == 128'hFFFFFFFE00000001) $display(">> SUCCESS"); else $display(">> FAIL");
+
+
+        // ============================================================
+        // TEST 2: 32-BIT SIMD (Overflow Check)
+        // ============================================================
+        #10; rst = 1; #10; rst = 0; // Reset
+        $display("\n=== TEST 2: 32-BIT SIMD OVERFLOW CHECK ===");
+        mode = 2'b01;
+
+        // STEP 1: Fill Lower Lane to MAX (All Fs)
+        // Lower: FFFFFFFF * 1 = FFFFFFFF
+        // Upper: 0 * 0 = 0
+        a = {32'd0, 32'hFFFFFFFF};
+        b = {32'd0, 32'd1}; 
+        #10;
+
+        $display("Cycle 1 Accumulator State:");
+        $display("Upper: %h | Lower: %h (Expect FFFFFFFF)", res32_upper, res32_lower);
+
+        // STEP 2: Add 1 to Lower Lane
+        // Lower: 1 * 1 = 1. (Accumulator: FFFFFFFF + 1 = 00000000 with Overflow)
+        // Upper: 0 * 0 = 0.
+        // CRITICAL CHECK: Does the overflow go to Upper?
+        a = {32'd0, 32'd1};
+        b = {32'd0, 32'd1};
+        #10;
+
+        // ... inside Test 2 ...
+        $display("Cycle 2 Result (After Overflow):");
+        $display("Upper: %h (Should be 0)", res32_upper);
+        $display("Lower: %h (Should be 100000000 - No Rollover)", res32_lower);
+
+        // SUCCESS CONDITION: 
+        // 1. Upper MUST be 0 (Proves isolation at bit 64).
+        // 2. Lower should be 100000000 (Proves accumulation works).
+        if(res32_upper == 0 && res32_lower == 64'h100000000) 
+            $display(">> SUCCESS: Carry did NOT leak into Upper Lane."); 
+        else 
+            $display(">> FAIL: Carry leakage detected.");
+
+
+        // ============================================================
+        // TEST 3: 16-BIT SIMD (Overflow Check)
+        // ============================================================
+        #10; rst = 1; #10; rst = 0; // Reset
+        $display("\n=== TEST 3: 16-BIT SIMD OVERFLOW CHECK ===");
+        mode = 2'b10;
+
+        // STEP 1: Set Lane 1 and Lane 3 to MAX (FFFF)
+        // Lane 4: 0
+        // Lane 3: FFFF
+        // Lane 2: 0
+        // Lane 1: FFFF
+        a = {16'd0, 16'hFFFF, 16'd0, 16'hFFFF};
+        b = {16'd0, 16'd1,    16'd0, 16'd1};
+        #10;
+
+        $display("Cycle 1 Accumulator State:");
+        $display("Lane 3: %h | Lane 1: %h (Expect FFFF)", res16_3, res16_1);
+
+        // STEP 2: Add 1 to all lanes
+        // Lane 1 should roll over to 0. Lane 2 should STAY 0.
+        // Lane 3 should roll over to 0. Lane 4 should STAY 0.
+        a = {16'd0, 16'd1, 16'd0, 16'd1};
+        b = {16'd0, 16'd1, 16'd0, 16'd1};
+        #10;
+
+        // ... inside Test 3 ...
+        $display("Cycle 2 Result:");
+        $display("Lane 4: %h (Should be 0)", res16_4);
+        $display("Lane 3: %h (Should be 10000)", res16_3);
+        $display("Lane 2: %h (Should be 0)", res16_2);
+        $display("Lane 1: %h (Should be 10000)", res16_1);
+
+        // SUCCESS CONDITION:
+        // Lanes 2 and 4 MUST be 0 (Proves isolation).
+        // Lanes 1 and 3 should hold the full result (10000).
+        if(res16_4 == 0 && res16_2 == 0 && res16_3 == 32'h10000 && res16_1 == 32'h10000)
+            $display(">> SUCCESS: Multiple Carries Broken correctly.");
+        else
+            $display(">> FAIL: Carry leakage detected.");
+
+        $display("\n==================================================");
+        #50;
+        $finish;
+    end
+
+endmodule

@@ -1,0 +1,290 @@
+no comments version"
+
+module vedic_64x64(
+    input [63:0] a,
+    input [63:0] b,
+    input [1:0] mode, 
+    output [127:0] c
+);
+    wire [63:0] q0, q1, q2, q3; 
+    wire split_active = (mode != 2'b00);
+
+    wire [31:0] a_cross_low  = (split_active) ? 32'd0 : a[31:0];
+    wire [31:0] a_cross_high = (split_active) ? 32'd0 : a[63:32];
+    wire [31:0] b_cross_low  = (split_active) ? 32'd0 : b[31:0];
+    wire [31:0] b_cross_high = (split_active) ? 32'd0 : b[63:32];
+    
+    
+    vedic_32x32 z1 (
+        .a(a[31:0]), 
+        .b(b[31:0]), 
+        .simd_mode_16(mode[1]), 
+        .c(q0)
+    ); 
+    
+
+    vedic_32x32 z2 (
+        .a(a_cross_high), 
+        .b(b_cross_low),  
+        .simd_mode_16(mode[1]), 
+        .c(q1)
+    ); 
+    
+
+    vedic_32x32 z3 (
+        .a(a_cross_low),  
+        .b(b_cross_high), 
+        .simd_mode_16(mode[1]), 
+        .c(q2)
+    ); 
+    
+
+    vedic_32x32 z4 (
+        .a(a[63:32]),  
+        .b(b[63:32]),  
+        .simd_mode_16(mode[1]), 
+        .c(q3)
+    ); 
+    
+    assign c = (split_active) ? {q3, q0} : 
+               ((q3 << 64) + (q2 << 32) + (q1 << 32) + q0);
+
+endmodule
+
+module vedic_32x32(
+    input [31:0] a,
+    input [31:0] b,
+    input simd_mode_16, 
+    output [63:0] c
+);
+    wire [31:0] q0, q1, q2, q3; 
+
+    
+    wire [15:0] a_cross_low  = (simd_mode_16) ? 16'd0 : a[15:0];
+    wire [15:0] a_cross_high = (simd_mode_16) ? 16'd0 : a[31:16];
+    wire [15:0] b_cross_low  = (simd_mode_16) ? 16'd0 : b[15:0];
+    wire [15:0] b_cross_high = (simd_mode_16) ? 16'd0 : b[31:16];
+
+    vedic_16x16 z1 (a[15:0],      b[15:0],      q0); 
+    vedic_16x16 z2 (a_cross_high, b_cross_low,  q1); 
+    vedic_16x16 z3 (a_cross_low,  b_cross_high, q2); 
+    vedic_16x16 z4 (a[31:16],     b[31:16],     q3); 
+
+
+    assign c = (simd_mode_16) ? {q3, q0} : 
+               ((q3 << 32) + (q2 << 16) + (q1 << 16) + q0);
+endmodule
+
+module vedic_16x16(
+    input [15:0] a,
+    input [15:0] b,
+    output [31:0] c
+);
+    wire [15:0] q0, q1, q2, q3; 
+
+    vedic_8x8 z1 (a[7:0],   b[7:0],   q0); // Lower * Lower
+    vedic_8x8 z2 (a[15:8],  b[7:0],   q1); // Upper * Lower
+    vedic_8x8 z3 (a[7:0],   b[15:8],  q2); // Lower * Upper
+    vedic_8x8 z4 (a[15:8],  b[15:8],  q3); // Upper * Upper
+
+
+    assign c = (q3 << 16) + (q2 << 8) + (q1 << 8) + q0;
+
+endmodule
+
+
+module vedic_8x8(
+    input [7:0] a, 
+    input [7:0] b,
+    output [15:0] c
+);
+    wire [7:0] q0, q1, q2, q3; 
+
+
+    vedic_4x4 z1 (a[3:0], b[3:0], q0);
+    vedic_4x4 z2 (a[7:4], b[3:0], q1);
+    vedic_4x4 z3 (a[3:0], b[7:4], q2);
+    vedic_4x4 z4 (a[7:4], b[7:4], q3);
+
+
+    assign c = (q3 << 8) + (q2 << 4) + (q1 << 4) + q0;
+
+endmodule
+
+
+module vedic_4x4(
+    input [3:0] a, 
+    input [3:0] b,
+    output [7:0] c
+);
+    wire [3:0] q0, q1, q2, q3; 
+
+    vedic_2x2 z1 (a[1:0], b[1:0], q0);
+    vedic_2x2 z2 (a[3:2], b[1:0], q1);
+    vedic_2x2 z3 (a[1:0], b[3:2], q2);
+    vedic_2x2 z4 (a[3:2], b[3:2], q3);
+    assign c = (q3 << 4) + (q2 << 2) + (q1 << 2) + q0;
+
+endmodule
+
+
+module vedic_2x2(
+    input [1:0] a, 
+    input [1:0] b,
+    output [3:0] c
+);
+    wire [3:0] temp;
+
+    // Standard 2x2 Vedic Logic
+    assign c[0] = a[0] & b[0]; 
+    assign temp[0] = a[1] & b[0];
+    assign temp[1] = a[0] & b[1];
+    assign temp[2] = a[1] & b[1];
+
+    half_adder z1 (temp[0], temp[1], c[1], temp[3]);
+    half_adder z2 (temp[2], temp[3], c[2], c[3]);
+
+endmodule
+
+module half_adder(
+    input x, y,
+    output s, c
+);
+    assign s = x ^ y;
+    assign c = x & y;
+endmodule
+
+module rca_N_bit #(parameter N=4)(
+    input [N-1:0] a, b, 
+    input cin, 
+    output [N-1:0] sum, 
+    output cout
+);
+    assign {cout, sum} = a + b + cin;
+endmodule
+
+module bec_N_bit #(parameter N=4)(
+    input [N-1:0] in,
+    output [N-1:0] out
+);
+    assign out = in + 1;
+endmodule
+
+module csla_group #(parameter N=4)(
+    input [N-1:0] a, 
+    input [N-1:0] b, 
+    input cin_from_prev_stage,
+    output [N-1:0] final_sum,
+    output final_cout
+);
+
+    wire [N-1:0] sum_0;    
+    wire cout_0;           
+    
+    wire [N-1:0] sum_1;    
+    wire cout_1;           
+
+    
+    rca_N_bit #(.N(N)) rca0 (
+        .a(a), .b(b), .cin(1'b0), 
+        .sum(sum_0), .cout(cout_0)
+    );
+
+    bec_N_bit #(.N(N)) bec1 (
+        .in(sum_0), 
+        .out(sum_1)
+    );
+
+    
+    assign cout_1 = cout_0 | (&sum_0); 
+    assign final_sum = (cin_from_prev_stage) ? sum_1 : sum_0;
+    assign final_cout = (cin_from_prev_stage) ? cout_1 : cout_0;
+
+endmodule
+
+
+module csa_bec_adder #(
+    parameter WIDTH = 128,    
+    parameter BLOCK_SIZE = 16 
+)(
+    input [WIDTH-1:0] a,
+    input [WIDTH-1:0] b,
+    input cin,
+    input [1:0] mode,         // 2-bit control signal
+    output [WIDTH-1:0] sum,
+    output cout
+);
+
+    localparam NUM_BLOCKS = WIDTH / BLOCK_SIZE; // 128/16 = 8 blocks
+    wire [NUM_BLOCKS:0] carry_chain; 
+
+    assign carry_chain[0] = cin;      
+
+    genvar i;
+    generate
+        for (i = 0; i < NUM_BLOCKS; i = i + 1) begin : csa_chain
+            
+            wire current_cin;
+            wire kill_carry;
+
+                        
+            assign kill_carry = (i == 0) ? 1'b0 : 
+                                ( (mode == 2'b10 && (i % 2 == 0)) || 
+                                  (mode == 2'b01 && i == 4) );
+
+            assign current_cin = (kill_carry) ? 1'b0 : carry_chain[i];
+
+            csla_group #(.N(BLOCK_SIZE)) block_inst (
+                .a(a[ (i+1)*BLOCK_SIZE-1 : i*BLOCK_SIZE ]), 
+                .b(b[ (i+1)*BLOCK_SIZE-1 : i*BLOCK_SIZE ]), 
+                .cin_from_prev_stage(current_cin),
+                .final_sum(sum[ (i+1)*BLOCK_SIZE-1 : i*BLOCK_SIZE ]),
+                .final_cout(carry_chain[i+1])
+            );
+        end
+    endgenerate
+
+    assign cout = carry_chain[NUM_BLOCKS];
+
+endmodule
+`timescale 1ns / 1ps
+module top_smart_mac(
+    input clk,
+    input rst,
+    input [63:0] a,
+    input [63:0] b,
+    input [1:0] mode,        // 1 = Dual 32-bit Mode, 0 = Single 64-bit Mode
+    output reg [127:0] mac_out
+);
+
+     wire [127:0] product;
+    
+    vedic_64x64 multiplier_unit (
+        .a(a), 
+        .b(b), 
+        .mode(mode),
+        .c(product)
+    );
+
+    wire [127:0] next_mac_val;
+    wire carry_out_dummy; 
+    
+    csa_bec_adder #(.WIDTH(128), .BLOCK_SIZE(16)) accumulator_adder (
+        .a(mac_out),        
+        .b(product),        
+        .cin(1'b0),
+        .mode(mode),  
+        .sum(next_mac_val),
+        .cout(carry_out_dummy)
+    );
+
+ 
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            mac_out <= 128'd0;
+        end else begin
+            mac_out <= next_mac_val;
+        end
+    end
+endmodule
+
